@@ -15,30 +15,30 @@
 
 ## Windows 빌드
 
-1. Windows에 Python을 설치하고 `py` 명령이 동작하는지 확인합니다. 프로젝트의 고정된 빌드 의존성은 `requirements.txt`에 있습니다.
+1. Windows에 **Python 3.13**을 설치하고 `py -3.13` 명령이 동작하는지 확인합니다. 프로젝트의 고정된 빌드 의존성은 `requirements.txt`에 있습니다.
 2. 저장소 루트(이 문서가 있는 폴더)에서 PowerShell을 엽니다.
 3. 아래 명령을 실행합니다.
 
 ```powershell
 # requirements.txt는 UTF-16 LE 인코딩이므로 pip가 읽을 수 있도록 UTF-8 임시 파일로 변환
 Get-Content .\requirements.txt -Encoding Unicode | Set-Content .\requirements.build.txt -Encoding utf8
-py -m pip install -r .\requirements.build.txt
+py -3.13 -m pip install -r .\requirements.build.txt
 Remove-Item .\requirements.build.txt
 
 # 일반 버전과 포터블 버전을 각각 빌드
-py -m PyInstaller --clean --noconfirm ".\Appium Script Runner.spec"
-py -m PyInstaller --clean --noconfirm ".\Appium Script Runner Portable.spec"
+py -3.13 -m PyInstaller --clean --noconfirm ".\Appium Script Runner.spec"
+py -3.13 -m PyInstaller --clean --noconfirm ".\Appium Script Runner Portable.spec"
 ```
 
 ## macOS 빌드
 
-1. macOS에 Python 3을 설치하고 `python3` 명령이 동작하는지 확인합니다. 빌드 환경에는 Tkinter가 포함된 Python이 필요합니다.
+1. macOS에 **Python 3.13**을 설치하고 `python3.13` 명령이 동작하는지 확인합니다. 빌드 환경에는 Tkinter가 포함된 Python이 필요합니다.
 2. 저장소 루트(이 문서가 있는 폴더)에서 터미널을 엽니다.
 3. 아래 명령을 실행합니다.
 
 ```bash
 # 격리된 빌드 환경 생성 및 활성화
-python3 -m venv .venv-build
+python3.13 -m venv .venv-build
 source .venv-build/bin/activate
 
 # requirements.txt(UTF-16 LE)를 UTF-8 임시 파일로 변환 후 의존성 설치

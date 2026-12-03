@@ -1,17 +1,19 @@
-# Windows 빌드 안내
+# 빌드 안내
 
-이 문서는 프로젝트를 인계받은 개발자가 Windows 실행 파일을 다시 빌드할 때 참고하는 안내입니다. Windows용 실행 파일은 **Windows에서 빌드**해야 합니다. PyInstaller는 현재 실행 중인 운영체제용으로 패키징하므로 macOS에서 Windows `.exe`를 만들 수 없습니다.
+이 문서는 프로젝트를 인계받은 개발자가 Windows 또는 macOS용 앱을 다시 빌드할 때 참고하는 안내입니다. PyInstaller는 현재 실행 중인 운영체제용으로 패키징하므로 Windows용 `.exe`는 Windows에서, macOS용 `.app`은 macOS에서 빌드합니다. 한 운영체제에서 다른 운영체제용 실행 파일을 교차 빌드할 수 없습니다.
 
 ## 빌드 산출물
 
-두 빌드는 모두 PyInstaller의 **onedir(폴더) 방식**입니다. `.exe` 하나만 배포하지 말고 `dist` 아래 생성된 폴더 전체를 유지해 ZIP으로 배포합니다.
+두 빌드는 모두 PyInstaller의 **onedir(폴더) 방식**입니다. Windows에서는 `.exe`가 들어 있는 폴더 전체를, macOS에서는 `dist`에 생성된 `.app` 번들 전체를 ZIP으로 배포합니다.
 
-| 종류 | 설정 파일 | 산출 폴더 | 실행 파일 | 기능 |
+| 종류 | 설정 파일 | Windows 산출물 | macOS 산출물 | 기능 |
 | --- | --- | --- | --- | --- |
-| 일반 | `Appium Script Runner.spec` | `dist/Appium Script Runner/` | `Appium Script Runner.exe` | PC에 설치된 Node.js, Appium, ADB 사용 |
-| 포터블 | `Appium Script Runner Portable.spec` | `dist/Appium Script Runner Portable/` | `Appium Script Runner Portable.exe` | 첫 실행 시 Node.js, Appium, ADB 런타임 설치 |
+| 일반 | `Appium Script Runner.spec` | `dist/Appium Script Runner/` (`Appium Script Runner.exe`) | `dist/Appium Script Runner.app/` | PC에 설치된 Node.js, Appium, ADB 사용 |
+| 포터블 | `Appium Script Runner Portable.spec` | `dist/Appium Script Runner Portable/` (`Appium Script Runner Portable.exe`) | `dist/Appium Script Runner Portable.app/` | 첫 실행 시 Node.js, Appium, ADB 런타임 설치 |
 
-## 빌드 환경 및 명령
+실행 파일만 따로 꺼내 배포하지 않습니다. macOS의 `.app`은 폴더처럼 보이는 앱 번들이므로 번들 전체를 유지합니다.
+
+## Windows 빌드
 
 1. Windows에 Python을 설치하고 `py` 명령이 동작하는지 확인합니다. 프로젝트의 고정된 빌드 의존성은 `requirements.txt`에 있습니다.
 2. 저장소 루트(이 문서가 있는 폴더)에서 PowerShell을 엽니다.
@@ -28,7 +30,33 @@ py -m PyInstaller --clean --noconfirm ".\Appium Script Runner.spec"
 py -m PyInstaller --clean --noconfirm ".\Appium Script Runner Portable.spec"
 ```
 
-빌드가 끝나면 `dist` 폴더에서 각 산출물을 확인합니다. 릴리스 ZIP에는 해당 산출 폴더의 **내용 전체**를 넣고, `.exe`만 단독으로 넣지 않습니다. `build` 폴더는 PyInstaller 임시 산출물이며 재빌드 시 `--clean` 옵션으로 정리됩니다.
+## macOS 빌드
+
+1. macOS에 Python 3을 설치하고 `python3` 명령이 동작하는지 확인합니다. 빌드 환경에는 Tkinter가 포함된 Python이 필요합니다.
+2. 저장소 루트(이 문서가 있는 폴더)에서 터미널을 엽니다.
+3. 아래 명령을 실행합니다.
+
+```bash
+# 격리된 빌드 환경 생성 및 활성화
+python3 -m venv .venv-build
+source .venv-build/bin/activate
+
+# requirements.txt(UTF-16 LE)를 UTF-8 임시 파일로 변환 후 의존성 설치
+iconv -f UTF-16LE -t UTF-8 requirements.txt > requirements.build.txt
+python -m pip install -r requirements.build.txt
+rm requirements.build.txt
+
+# 일반 버전과 포터블 버전을 각각 빌드
+python -m PyInstaller --clean --noconfirm "Appium Script Runner.spec"
+python -m PyInstaller --clean --noconfirm "Appium Script Runner Portable.spec"
+```
+
+빌드가 끝나면 `dist`에서 두 `.app` 번들을 확인합니다. 릴리스 ZIP에는 각각의 `.app` 번들 전체를 포함합니다. 다운로드한 앱은 서명/공증 여부에 따라 macOS에서 최초 실행 확인이 필요할 수 있습니다. `build` 폴더는 PyInstaller 임시 산출물이며 재빌드 시 `--clean` 옵션으로 정리됩니다.
+
+## 빌드 시 유의사항
+
+- macOS 앱은 빌드한 Mac의 CPU 아키텍처(Apple Silicon 또는 Intel)에 맞춰집니다. 다른 아키텍처도 배포 대상으로 삼는다면 해당 아키텍처 환경에서 별도 빌드하거나 유니버설 앱 패키징 구성을 마련해야 합니다.
+- `requirements.txt`를 수정하면 빌드 환경의 설치 패키지도 갱신해야 합니다. Windows와 macOS 각각에서 빌드하고 실행 환경에 맞는 산출물을 확인합니다.
 
 ## spec 파일 설명
 

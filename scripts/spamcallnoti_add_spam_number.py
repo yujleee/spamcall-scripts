@@ -21,6 +21,7 @@ from datetime import datetime
 def add_spam_number():
     device_name = os.environ.get('APPIUM_DEVICE_NAME')
     platform_version = os.environ.get('APPIUM_PLATFORM_VERSION')
+    number_prefix = os.environ.get('NUMBER_PREFIX', '070')
 
     if not device_name or not platform_version:
         print("❌ 디바이스 정보가 설정되지 않았습니다.")
@@ -51,7 +52,7 @@ def add_spam_number():
         for i in range(1, 102):
 
             # 세 자리 숫자로 입력
-            padded_number = f"{i:03}" 
+            padded_number = f"{number_prefix}{i:03}"
 
             btn_add_number = find(driver, AppiumBy.ACCESSIBILITY_ID, '시작번호 추가 버튼')
             btn_add_number.click()

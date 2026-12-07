@@ -24,6 +24,7 @@ def add_spam_number():
     device_name = os.environ.get('APPIUM_DEVICE_NAME')
     platform_version = os.environ.get('APPIUM_PLATFORM_VERSION')
     platform_name = os.environ.get('APPIUM_PLATFORM_NAME', 'android').lower()
+    number_prefix = os.environ.get('NUMBER_PREFIX', '070')
     start_num = int(os.environ.get('START_NUM'))
     end_num = int(os.environ.get('END_NUM'))
 
@@ -68,7 +69,7 @@ def add_spam_number():
 
         prev_num = None
         for i in range(start_num, end_num + 1):
-            padded_number = f"070{i:03}"
+            padded_number = f"{number_prefix}{i:03}"
 
             if is_ios:
                 input_field = find(driver, AppiumBy.CLASS_NAME, 'XCUIElementTypeTextField')

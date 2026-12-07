@@ -121,9 +121,14 @@ def create_gui():
         nonlocal current_thread
 
         try:
+            number_prefix = number_prefix_var.get()
             start_num = int(start_num_var.get())
             end_num = int(end_num_var.get())
             word_count = int(word_count_var.get())
+
+            if len(number_prefix) != 3 or not number_prefix.isdigit():
+                messagebox.showwarning("⚠️ 경고", "국번은 숫자 3자리로 입력해주세요.")
+                return
 
             if start_num > end_num:
                 messagebox.showwarning("⚠️ 경고", "시작 번호가 마지막 번호보다 큽니다.")
@@ -190,6 +195,7 @@ def create_gui():
             device_info['deviceName'],
             device_info['platformVersion'],
             platform_name=platform,
+            number_prefix=number_prefix,
             start_num=start_num,
             end_num=end_num,
             word_count=word_count,
@@ -286,17 +292,31 @@ def create_gui():
     )
     range_frame.grid(row=2, column=0, columnspan=5, sticky=(tk.W, tk.E), pady=(0, 10))
 
-    ttk.Label(range_frame, text="시작 번호:").grid(row=0, column=0, sticky=tk.W, padx=(0, 5))
+    ttk.Label(range_frame, text="국번 세 자리:").grid(row=0, column=0, sticky=tk.W, padx=(0, 5))
+    number_prefix_var = tk.StringVar(value="070")
+    prefix_vcmd = (
+        root.register(lambda value: (value.isascii() and value.isdigit() and len(value) <= 3) or value == ""),
+        "%P",
+    )
+    ttk.Entry(
+        range_frame,
+        textvariable=number_prefix_var,
+        width=5,
+        validate="key",
+        validatecommand=prefix_vcmd,
+    ).grid(row=0, column=1, padx=(0, 10))
+
+    ttk.Label(range_frame, text="시작 번호:").grid(row=0, column=2, sticky=tk.W, padx=(0, 5))
     start_num_var = tk.StringVar(value="1")
-    ttk.Entry(range_frame, textvariable=start_num_var, width=8).grid(row=0, column=1, padx=(0, 20))
+    ttk.Entry(range_frame, textvariable=start_num_var, width=8).grid(row=0, column=3, padx=(0, 10))
 
-    ttk.Label(range_frame, text="마지막 번호:").grid(row=0, column=2, sticky=tk.W, padx=(0, 5))
+    ttk.Label(range_frame, text="마지막 번호:").grid(row=0, column=4, sticky=tk.W, padx=(0, 5))
     end_num_var = tk.StringVar(value="600")
-    ttk.Entry(range_frame, textvariable=end_num_var, width=8).grid(row=0, column=3, padx=(0, 20))
+    ttk.Entry(range_frame, textvariable=end_num_var, width=8).grid(row=0, column=5, padx=(0, 10))
 
-    ttk.Label(range_frame, text="추가할 단어 갯수:").grid(row=0, column=4, sticky=tk.W, padx=(0, 5))
+    ttk.Label(range_frame, text="추가할 단어 갯수:").grid(row=0, column=6, sticky=tk.W, padx=(0, 5))
     word_count_var = tk.StringVar(value="200")
-    ttk.Entry(range_frame, textvariable=word_count_var, width=8).grid(row=0, column=5)
+    ttk.Entry(range_frame, textvariable=word_count_var, width=8).grid(row=0, column=7)
 
     # 4. 실행 버튼들
     button_frame = ttk.Frame(main_frame)

@@ -314,6 +314,7 @@ def show_ios_settings_dialog(parent, on_saved=None, udid_provider=None):
     signing_var = tk.StringVar(value=config.get('xcodeSigningId', 'Apple Development'))
     bundle_var = tk.StringVar(value=config.get('updatedWDABundleId', ''))
     register_var = tk.BooleanVar(value=bool(config.get('allowProvisioningDeviceRegistration', True)))
+    stop_var = tk.BooleanVar(value=bool(config.get('stopWdaOnExit', True)))
 
     ttk.Label(form, text="Team ID").grid(row=0, column=0, sticky=tk.W, pady=4)
     team_combo = ttk.Combobox(form, textvariable=team_var, values=[], width=30)
@@ -340,7 +341,11 @@ def show_ios_settings_dialog(parent, on_saved=None, udid_provider=None):
         frame, variable=register_var,
         text="프로비저닝에 단말이 없으면 자동 등록 (Xcode에 Apple ID 로그인 필요)",
     )
-    register_check.pack(anchor=tk.W, pady=(12, 8))
+    register_check.pack(anchor=tk.W, pady=(12, 0))
+    ttk.Checkbutton(
+        frame, variable=stop_var,
+        text="프로그램을 종료할 때 WDA도 함께 종료 (이 프로그램에서 iOS 스크립트를 실행한 경우)",
+    ).pack(anchor=tk.W, pady=(4, 8))
 
     result_box = scrolledtext.ScrolledText(frame, height=9, font=tk_font, state='disabled', **text_colors(win))
     result_box.pack(fill=tk.BOTH, expand=True, pady=(4, 8))
@@ -372,6 +377,7 @@ def show_ios_settings_dialog(parent, on_saved=None, udid_provider=None):
             'xcodeSigningId': signing_var.get().strip(),
             'updatedWDABundleId': normalize_wda_bundle_id(bundle_var.get()),
             'allowProvisioningDeviceRegistration': bool(register_var.get()),
+            'stopWdaOnExit': bool(stop_var.get()),
         }
 
     def run_in_background(work, done):
@@ -456,7 +462,9 @@ def show_ios_settings_dialog(parent, on_saved=None, udid_provider=None):
 
     def on_save():
         cfg = current_config()
-        problems = validate_ios_config(cfg)
+        # Team ID와 번들 ID를 모두 비워 두면 '기존(수동) 방식'으로 저장한다. (종료 시 WDA 종료 설정만 바꾸고 싶을 때)
+        manual_only = not cfg['xcodeOrgId'] and not cfg['updatedWDABundleId']
+        problems = [] if manual_only else validate_ios_config(cfg)
         if problems:
             messagebox.showwarning("⚠️ 입력 확인", "\n".join(problems), parent=win)
             return

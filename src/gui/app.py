@@ -1,6 +1,7 @@
 import os
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
 
@@ -16,10 +17,15 @@ from src.device.ios_config import (
     check_ios_prerequisites,
     describe_wda_mode,
     format_prerequisite_lines,
+    is_wda_auto_configured,
     load_ios_config,
 )
 from src.runner.diagnostics import explain_error
+from src.device.ios_wda import has_pending_wda_stop, mark_ios_session_used, shutdown_ios_wda
 from src.gui.dialogs import show_ios_settings_dialog
+
+# 프로그램 종료 시 단말의 WDA 종료를 기다리는 최대 시간(초)
+WDA_STOP_GUI_TIMEOUT = 10
 from src.runner.config import get_available_scripts
 from src.runner.executor import execute_script, stop_running_script
 from utils.font import get_log_font
@@ -227,6 +233,8 @@ def create_gui():
         script_combo.config(state='disabled')
 
         platform = platform_var.get()
+        if platform == "ios":
+            mark_ios_session_used(device_info['deviceName'])  # 프로그램 종료 시 이 단말의 WDA를 정리
         platform_tag = "🍎 iOS" if platform == "ios" else "🤖 Android"
         log_message("=" * 60)
         log_message(f"🚀 스크립트 실행 시작: {selected_display_name}")
@@ -322,10 +330,21 @@ def create_gui():
         else:
             ios_status_label.config(text="WDA 자동 실행: 미설정 (Xcode 수동 실행 필요)", foreground="#888888")
 
+    def on_ios_settings_saved(cfg):
+        _refresh_ios_status()
+        if cfg is None:
+            log_message("ℹ️ iOS 설정을 지웠습니다. 기존(수동) 방식으로 동작합니다.")
+        elif is_wda_auto_configured(cfg):
+            log_message("✅ iOS 설정을 저장했습니다. 다음 실행부터 WDA를 자동으로 준비합니다.")
+        else:
+            log_message("✅ iOS 설정을 저장했습니다. WDA 자동 실행은 미설정이라 기존(수동) 방식으로 동작합니다.")
+
     def on_open_ios_settings():
-        show_ios_settings_dialog(root, udid_provider=lambda: device_info.get('deviceName') if platform_var.get() == 'ios' else None, on_saved=lambda cfg: (_refresh_ios_status(), log_message(
-            "✅ iOS 설정을 저장했습니다. 다음 실행부터 WDA를 자동으로 준비합니다."
-            if cfg else "ℹ️ iOS 설정을 지웠습니다. 기존(수동) 방식으로 동작합니다.")))
+        show_ios_settings_dialog(
+            root,
+            udid_provider=lambda: device_info.get('deviceName') if platform_var.get() == 'ios' else None,
+            on_saved=on_ios_settings_saved,
+        )
 
     ttk.Button(platform_frame, text="⚙️ iOS 설정", command=on_open_ios_settings).grid(
         row=0, column=3, padx=(16, 8)
@@ -476,10 +495,34 @@ def create_gui():
 
     refresh_scripts()
 
+    closing = {'started': False}
+
     def on_close():
+        if closing['started']:
+            return  # WDA 종료를 기다리는 중에 닫기를 다시 눌러도 무시
         stop_running_script()
         stop_appium_server()
-        root.destroy()
+
+        if not has_pending_wda_stop():
+            root.destroy()
+            return
+
+        # iOS 단말의 WDA 종료는 수 초~수십 초 걸릴 수 있어, 창이 멈춘 것처럼 보이지 않도록 로그를 보여주며 기다린다.
+        closing['started'] = True
+        run_button.config(state='disabled')
+        log_message("=" * 60)
+        log_message(f"🍎 iOS WDA를 종료하는 중입니다. (최대 {WDA_STOP_GUI_TIMEOUT}초) 잠시만 기다려주세요...")
+        worker = threading.Thread(target=lambda: shutdown_ios_wda(log=log_message), daemon=True)
+        worker.start()
+        deadline = time.monotonic() + WDA_STOP_GUI_TIMEOUT
+
+        def wait_then_destroy():
+            if worker.is_alive() and time.monotonic() < deadline:
+                root.after(200, wait_then_destroy)
+                return
+            root.destroy()
+
+        wait_then_destroy()
 
     root.protocol("WM_DELETE_WINDOW", on_close)
     root.after(50, _process_log_queue)

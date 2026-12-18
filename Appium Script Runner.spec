@@ -60,6 +60,7 @@ a = Analysis(
         'src.core.runtime',
         'src.device.adb',
         'src.device.ios_config',
+        'src.device.ios_wda',
         'src.gui.app',
         'src.gui.dialogs',
         'src.runner',

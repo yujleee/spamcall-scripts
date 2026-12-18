@@ -35,6 +35,8 @@ DEFAULT_CONFIG = {
     'xcodeSigningId': 'Apple Development',
     'updatedWDABundleId': '',
     'allowProvisioningDeviceRegistration': True,
+    # 프로그램 종료 시 이 프로그램에서 쓴 iOS 단말의 WDA도 함께 종료
+    'stopWdaOnExit': True,
 }
 
 # WDA 첫 빌드는 오래 걸리므로 Appium 기본값(60초)보다 넉넉하게 둔다.

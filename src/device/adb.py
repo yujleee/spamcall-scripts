@@ -436,32 +436,137 @@ def get_device_property(device_id, prop_name):
         return "Unknown"
 
 
-def check_adb_connection():
-    """ADB 디바이스 연결 확인 및 정보 수집"""
+# adb devices 상태값별 사용자 안내 문구
+_ADB_GUIDE = {
+    'adb_missing': (
+        "ADB를 찾을 수 없습니다.\n\n확인사항:\n"
+        "1. 포터블 버전: 최초 실행 시 Node.js/Appium/ADB 자동 설치가 끝났는지 확인\n"
+        "2. 일반 버전: Android SDK platform-tools 설치 및 ANDROID_HOME 환경변수 확인\n"
+        "3. cmd/터미널에서 'adb version' 이 실행되는지 확인"
+    ),
+    'no_device': (
+        "연결된 디바이스가 없습니다.\n\n확인사항:\n"
+        "1. USB 케이블이 연결되어 있는지 (충전 전용 케이블이 아닌지)\n"
+        "2. 설정 > 개발자 옵션 > 'USB 디버깅'이 켜져 있는지\n"
+        "3. USB 연결 모드가 '파일 전송(MTP)'인지\n"
+        "4. Windows: 단말 제조사 USB 드라이버가 설치되어 있는지\n"
+        "   (Privacy-i 설치 PC라면 장치 관리자에서 'SAMSUNG Android ADB Interface'를\n"
+        "    사용 안 함 → 사용으로 두어 번 전환)"
+    ),
+    'unauthorized': (
+        "단말에서 USB 디버깅 허용이 필요합니다.\n\n"
+        "1. 단말 화면을 켜고 'USB 디버깅을 허용하시겠습니까?' 팝업에서 '허용' 선택\n"
+        "   ('이 컴퓨터에서 항상 허용' 체크 권장)\n"
+        "2. 팝업이 안 뜨면 USB 케이블을 뺐다가 다시 연결\n"
+        "3. 그래도 안 되면 개발자 옵션 > 'USB 디버깅 권한 승인 취소' 후 다시 연결"
+    ),
+    'offline': (
+        "디바이스가 offline 상태입니다.\n\n"
+        "1. USB 케이블을 뺐다가 다시 연결\n"
+        "2. 단말에서 USB 디버깅을 껐다가 다시 켜기\n"
+        "3. cmd/터미널에서 'adb kill-server' 실행 후 다시 시도"
+    ),
+    'no_permissions': (
+        "ADB가 디바이스에 접근할 권한이 없습니다.\n\n"
+        "1. USB 케이블을 뺐다가 다시 연결\n"
+        "2. Linux/Mac: udev 규칙 또는 USB 권한 설정 확인"
+    ),
+    'timeout': (
+        "ADB 응답이 없습니다.\n\n"
+        "1. cmd/터미널에서 'adb kill-server' 후 다시 시도\n"
+        "2. 다른 프로그램(휴대폰 관리 툴 등)이 ADB를 점유 중인지 확인"
+    ),
+    'error': "ADB 실행 중 오류가 발생했습니다.",
+}
+
+
+def _run_adb_devices():
+    """adb devices 실행 후 (devices_by_state, error_status) 반환"""
     try:
         result = subprocess.run(
             ['adb', 'devices'],
             capture_output=True,
             text=True,
+            encoding='utf-8',
+            errors='replace',
             timeout=10,
             env=_get_env_with_full_path(),
         )
-        if result.returncode != 0:
-            return None
+    except FileNotFoundError:
+        return None, ('adb_missing', '')
+    except subprocess.TimeoutExpired:
+        return None, ('timeout', '')
+    except Exception as e:
+        return None, ('error', str(e))
 
-        lines = result.stdout.strip().split('\n')[1:]
-        devices = [line.split('\t')[0] for line in lines if 'device' in line and line.strip()]
-        if not devices:
-            return None
+    if result.returncode != 0:
+        return None, ('error', (result.stderr or result.stdout).strip())
 
-        device_id = devices[0]
+    # '* daemon started successfully' 같은 줄이 앞에 섞여도 되도록
+    # 헤더('List of devices attached') 이후 줄만 파싱한다.
+    lines = result.stdout.splitlines()
+    header_idx = next(
+        (i for i, line in enumerate(lines) if line.startswith('List of devices')), None
+    )
+    if header_idx is None:
+        return None, ('error', result.stdout.strip())
+
+    devices = {}  # state -> [serial, ...]
+    for line in lines[header_idx + 1:]:
+        line = line.strip()
+        if not line or line.startswith('*'):
+            continue
+        parts = line.split('\t') if '\t' in line else line.split(None, 1)
+        if len(parts) < 2:
+            continue
+        serial, state = parts[0].strip(), parts[1].strip()
+        if state.startswith('no permissions'):
+            state = 'no_permissions'
+        devices.setdefault(state, []).append(serial)
+    return devices, None
+
+
+def get_adb_status():
+    """ADB 연결 상태를 진단해 원인별로 반환
+
+    반환 dict:
+      status : 'ok' | 'adb_missing' | 'no_device' | 'unauthorized' | 'offline'
+               | 'no_permissions' | 'timeout' | 'error'
+      guide  : 사용자에게 보여줄 안내 문구 (status != 'ok' 일 때)
+      info   : 연결된 디바이스 정보 (status == 'ok' 일 때, 기존 check_adb_connection 반환값과 동일)
+      count  : 사용 가능한 디바이스 수 (status == 'ok' 일 때)
+    """
+    devices, error = _run_adb_devices()
+    if error:
+        status, detail = error
+        guide = _ADB_GUIDE[status]
+        if detail:
+            guide += f"\n\n상세: {detail}"
+        return {'status': status, 'guide': guide}
+
+    ready = devices.get('device', [])
+    if ready:
+        device_id = ready[0]
         return {
-            'deviceName': device_id,
-            'platformVersion': get_device_property(device_id, 'ro.build.version.release'),
-            'model': get_device_property(device_id, 'ro.product.model'),
+            'status': 'ok',
+            'count': len(ready),
+            'info': {
+                'deviceName': device_id,
+                'platformVersion': get_device_property(device_id, 'ro.build.version.release'),
+                'model': get_device_property(device_id, 'ro.product.model'),
+            },
         }
-    except Exception:
-        return None
+
+    # 사용 가능한 단말은 없지만, 연결 자체는 되어 있는 경우 원인을 구분
+    for status in ('unauthorized', 'offline', 'no_permissions'):
+        if devices.get(status):
+            return {'status': status, 'guide': _ADB_GUIDE[status]}
+    return {'status': 'no_device', 'guide': _ADB_GUIDE['no_device']}
+
+
+def check_adb_connection():
+    """ADB 디바이스 연결 확인 및 정보 수집 (기존 호환용: 실패 시 None)"""
+    return get_adb_status().get('info')
 
 
 def auto_open_appium_terminal(log_callback=None):

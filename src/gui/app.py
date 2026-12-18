@@ -1,9 +1,10 @@
 import os
 import queue
+import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
 
-from src.device.adb import auto_open_appium_terminal, check_adb_connection, stop_appium_server
+from src.device.adb import auto_open_appium_terminal, get_adb_status, stop_appium_server
 from src.device.ios import check_ios_connection
 from src.runner.config import get_available_scripts
 from src.runner.executor import execute_script, stop_running_script
@@ -57,41 +58,68 @@ def create_gui():
         platform = platform_var.get()
         log_message(f"{'🤖 Android' if platform == 'android' else '🍎 iOS'} 모드로 전환됨")
 
-    def on_check_connection():
-        nonlocal device_info
-        platform = platform_var.get()
+    def on_check_connection(auto=False):
+        """연결 확인 (백그라운드 스레드에서 실행해 GUI가 멈추지 않게 함)
 
-        if platform == "ios":
-            log_message("🔍 iOS 디바이스 연결 확인 중...")
-            result = check_ios_connection()
-        else:
-            log_message("🔍 ADB 연결 확인 중...")
-            result = check_adb_connection()
+        auto=True: 프로그램 시작 시 자동 점검. 실패해도 팝업은 띄우지 않고 안내만 표시.
+        """
+        platform = platform_var.get()
+        connect_button.config(state='disabled')
+        log_message("🔍 iOS 디바이스 연결 확인 중..." if platform == "ios" else "🔍 ADB 연결 확인 중...")
+
+        def worker():
+            if platform == "ios":
+                result = check_ios_connection()
+                status = {
+                    'status': 'ok' if result else 'no_device',
+                    'info': result,
+                    'guide': (
+                        "연결된 iOS 디바이스가 없습니다.\n\n확인사항:\n"
+                        "1. 케이블 연결 후 iPhone에서 '신뢰' 선택\n"
+                        "2. iPhone에서 개발자 모드 활성화 (iOS 16+)\n"
+                        "3. libimobiledevice 설치 여부 확인 (brew install libimobiledevice)"
+                    ),
+                }
+            else:
+                status = get_adb_status()
+            root.after(0, lambda: _apply_connection_result(platform, status, auto))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_connection_result(platform, status, auto):
+        nonlocal device_info
+        connect_button.config(state='normal')
+
+        # 확인하는 사이 플랫폼을 바꿨다면 이 결과는 버린다
+        if platform != platform_var.get():
+            return
+
+        result = status.get('info') if status.get('status') == 'ok' else None
 
         if not result:
             device_label.config(text="연결된 디바이스: ❌ 없음", foreground="red")
             info_text.config(state='normal', font=tk_font)
             info_text.delete(1.0, tk.END)
-            if platform == "ios":
-                info_text.insert(
-                    1.0,
-                    "연결된 iOS 디바이스가 없습니다.\n\n확인사항:\n"
-                    "1. 케이블 연결 후 iPhone에서 '신뢰' 선택\n"
-                    "2. iPhone에서 개발자 모드 활성화 (iOS 16+)\n"
-                    "3. libimobiledevice 설치 여부 확인 (brew install libimobiledevice)",
-                )
-            else:
-                info_text.insert(
-                    1.0,
-                    "연결된 디바이스가 없습니다.\n\n확인사항:\n"
-                    "1. USB 디버깅이 활성화되어 있는지\n"
-                    "2. ADB 드라이버가 설치되어 있는지\n"
-                    "3. 디바이스가 올바르게 연결되어 있는지",
-                )
+            info_text.insert(1.0, status.get('guide', '디바이스를 확인할 수 없습니다.'))
             info_text.config(state='disabled')
             run_button.config(state='disabled')
-            log_message("❌ 연결된 디바이스를 찾을 수 없습니다.")
+            reason = status.get('guide', '연결된 디바이스를 찾을 수 없습니다.').splitlines()[0]
+            log_message(f"❌ {reason}")
             device_info = {}
+
+            # USB 디버깅 미허용 / ADB 없음은 사용자가 바로 조치해야 하므로 수동 확인 시 팝업으로도 안내
+            if not auto and status.get('status') == 'unauthorized':
+                messagebox.showwarning(
+                    "⚠️ USB 디버깅 허용 필요",
+                    "단말 화면에 'USB 디버깅을 허용하시겠습니까?' 팝업이 떠 있는지 확인하고\n"
+                    "'허용'을 선택한 뒤 다시 '디바이스 연결'을 눌러주세요.",
+                )
+            elif not auto and status.get('status') == 'adb_missing':
+                messagebox.showwarning(
+                    "⚠️ ADB를 찾을 수 없음",
+                    "ADB가 설치되어 있지 않거나 PATH에 없습니다.\n"
+                    "포터블 버전은 최초 실행 시 자동 설치가 끝났는지 확인해주세요.",
+                )
             return
 
         device_info = result
@@ -116,6 +144,8 @@ def create_gui():
 
         log_message(f"✅ 디바이스 연결 완료: {device_info['deviceName']}")
         log_message(f"   📱 {device_info['model']} ({platform_tag} {device_info['platformVersion']})")
+        if status.get('count', 1) > 1:
+            log_message(f"   ⚠️ 디바이스가 {status['count']}대 연결되어 있어 첫 번째 단말을 사용합니다.")
 
     def on_run_script():
         nonlocal current_thread
@@ -253,14 +283,13 @@ def create_gui():
     connection_frame = ttk.Frame(adb_frame)
     connection_frame.grid(row=1, column=0, columnspan=2, sticky=(tk.W, tk.E))
 
-    ttk.Button(connection_frame, text="디바이스 연결", command=on_check_connection).grid(
-        row=0, column=0, padx=(0, 10)
-    )
+    connect_button = ttk.Button(connection_frame, text="디바이스 연결", command=on_check_connection)
+    connect_button.grid(row=0, column=0, padx=(0, 10))
 
     device_label = ttk.Label(connection_frame, text="연결된 디바이스: 없음", foreground="red")
     device_label.grid(row=0, column=1, sticky=tk.W)
 
-    info_text = tk.Text(adb_frame, height=3, width=70, state='disabled', font=tk_font, bg='#f8f8f8', fg='#000000')
+    info_text = tk.Text(adb_frame, height=7, width=70, state='disabled', font=tk_font, bg='#f8f8f8', fg='#000000')
     info_text.grid(row=2, column=0, columnspan=2, pady=(10, 0), sticky=(tk.W, tk.E))
 
     # 2. 스크립트 선택 섹션
@@ -401,5 +430,6 @@ def create_gui():
     root.protocol("WM_DELETE_WINDOW", on_close)
     root.after(50, _process_log_queue)
     root.after(1000, auto_open_appium_terminal, log_message)
+    root.after(1500, lambda: on_check_connection(auto=True))
 
     root.mainloop()

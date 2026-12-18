@@ -4,8 +4,22 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
 
-from src.device.adb import auto_open_appium_terminal, get_adb_status, stop_appium_server
+from src.device.adb import (
+    auto_open_appium_terminal,
+    get_adb_status,
+    get_xcuitest_version,
+    is_xcuitest_installed,
+    stop_appium_server,
+)
 from src.device.ios import check_ios_connection
+from src.device.ios_config import (
+    check_ios_prerequisites,
+    describe_wda_mode,
+    format_prerequisite_lines,
+    load_ios_config,
+)
+from src.runner.diagnostics import explain_error
+from src.gui.dialogs import show_ios_settings_dialog
 from src.runner.config import get_available_scripts
 from src.runner.executor import execute_script, stop_running_script
 from utils.font import get_log_font
@@ -73,6 +87,7 @@ def create_gui():
                 status = {
                     'status': 'ok' if result else 'no_device',
                     'info': result,
+                    'preflight': check_ios_prerequisites(load_ios_config(), is_xcuitest_installed(), get_xcuitest_version()),
                     'guide': (
                         "연결된 iOS 디바이스가 없습니다.\n\n확인사항:\n"
                         "1. 케이블 연결 후 iPhone에서 '신뢰' 선택\n"
@@ -82,7 +97,10 @@ def create_gui():
                 }
             else:
                 status = get_adb_status()
-            root.after(0, lambda: _apply_connection_result(platform, status, auto))
+            try:
+                root.after(0, lambda: _apply_connection_result(platform, status, auto))
+            except (RuntimeError, tk.TclError):
+                pass  # 확인하는 사이 창이 닫힌 경우
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -93,6 +111,11 @@ def create_gui():
         # 확인하는 사이 플랫폼을 바꿨다면 이 결과는 버린다
         if platform != platform_var.get():
             return
+
+        if status.get('preflight'):
+            log_message("📋 iOS 사전 점검")
+            for line in format_prerequisite_lines(status['preflight']):
+                log_message(line)
 
         result = status.get('info') if status.get('status') == 'ok' else None
 
@@ -220,6 +243,17 @@ def create_gui():
                 log_message("=" * 60)
             root.after(0, _on_finish_ui)
 
+        shown_hints = set()
+
+        def run_log(message):
+            log_message(message)
+            if str(message).startswith("💡"):
+                return  # 이미 안내 문구인 줄은 다시 분석하지 않는다
+            hint = explain_error(message, platform)
+            if hint and hint not in shown_hints:
+                shown_hints.add(hint)
+                log_message(f"💡 {hint}")
+
         current_thread = execute_script(
             script_filename,
             device_info['deviceName'],
@@ -229,7 +263,7 @@ def create_gui():
             start_num=start_num,
             end_num=end_num,
             word_count=word_count,
-            log_callback=log_message,
+            log_callback=run_log,
             finish_callback=on_finish,
         )
 
@@ -278,6 +312,26 @@ def create_gui():
         platform_frame, text="🍎 iOS", variable=platform_var,
         value="ios", command=on_platform_change,
     ).grid(row=0, column=2)
+
+    ios_status_label = ttk.Label(platform_frame, text="")
+
+    def _refresh_ios_status():
+        mode_text = describe_wda_mode(load_ios_config())
+        if mode_text:
+            ios_status_label.config(text=f"WDA 실행: {mode_text}", foreground="green")
+        else:
+            ios_status_label.config(text="WDA 자동 실행: 미설정 (Xcode 수동 실행 필요)", foreground="#888888")
+
+    def on_open_ios_settings():
+        show_ios_settings_dialog(root, udid_provider=lambda: device_info.get('deviceName') if platform_var.get() == 'ios' else None, on_saved=lambda cfg: (_refresh_ios_status(), log_message(
+            "✅ iOS 설정을 저장했습니다. 다음 실행부터 WDA를 자동으로 준비합니다."
+            if cfg else "ℹ️ iOS 설정을 지웠습니다. 기존(수동) 방식으로 동작합니다.")))
+
+    ttk.Button(platform_frame, text="⚙️ iOS 설정", command=on_open_ios_settings).grid(
+        row=0, column=3, padx=(16, 8)
+    )
+    ios_status_label.grid(row=0, column=4, sticky=tk.W)
+    _refresh_ios_status()
 
     # 연결 버튼 / 상태 행
     connection_frame = ttk.Frame(adb_frame)

@@ -78,3 +78,26 @@ GUI 내 '디바이스 연결' 버튼을 눌러도 인식되지 않는다면:
 
 - 서비스별 예상 소요 시간 등 스크립트 목적에 대한 전체 개요는 [README](../README.md)를 참고하세요.
 - macOS에서 실행하는 방법(Android + iOS)은 [RUN_MAC.md](./RUN_MAC.md)를 참고하세요.
+
+---
+
+## 🔎 스크립트가 실패했을 때
+
+스크립트가 오류로 끝나면 로그 창 맨 아래에 아래 내용이 자동으로 표시됩니다.
+
+- 🔎 **실패 원인 요약**: 오류의 마지막 한 줄
+- 📄 **Appium 서버 로그**: 이번 실행 중 Appium이 남긴 로그 (`traceback`만으로는 보이지 않는 원인이 여기에 있습니다)
+- 📁 **전체 Appium 로그 파일 경로**: 보통 `C:\Users\<사용자>\.appium\appium-server.log` (포터블 버전은 `Appium Script Runner Portable` 폴더 안의 Appium 폴더)
+- 💡 **해결 안내**: 알려진 오류에 대한 조치 방법
+
+Windows에서 자주 만나는 경우:
+
+| 로그에 보이는 내용 | 의미와 조치 |
+| --- | --- |
+| `Could not find a connected Android device` | 단말 미인식. USB 디버깅 허용 팝업 확인, 케이블 재연결. Privacy-i 설치 PC는 장치 관리자에서 `SAMSUNG Android ADB Interface`를 사용 안 함 → 사용으로 전환 |
+| `adb server version ... doesn't match this client` | 다른 프로그램(삼성 Smart Switch 등)의 ADB와 충돌. 해당 프로그램 종료 후 `adb kill-server` |
+| `INSTALL_FAILED_...` | 단말이 자동화 앱 설치를 차단. 개발자 옵션의 'USB를 통한 설치' 허용, 삼성은 Auto Blocker 해제 |
+| `Neither ANDROID_HOME nor ANDROID_SDK_ROOT ...` | SDK 경로 환경 변수 없음. 등록 후 **프로그램을 완전히 종료했다가 다시 실행** (이미 켜진 프로그램에는 반영되지 않음) |
+| `Max retries exceeded with url: /session` / `Connection refused` | Appium 서버가 안 떠 있음. 로그의 `✅ Appium 서버 준비 완료` 확인, `netstat -ano \| findstr 4723`로 포트 점유 확인, 보안 프로그램/방화벽 확인 |
+
+원인을 알 수 없으면 위 로그 내용(특히 📄 부분)을 그대로 복사해서 공유해 주세요.

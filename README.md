@@ -28,7 +28,7 @@ Android / iOS 단말에서 스팸 전화번호 및 차단 단어를 자동으로
 | --- | --- | --- |
 | Windows + Android | 포터블 버전 | [RUN_WINDOWS.md](https://github.com/yujleee/spamcall-scripts/blob/main/docs/RUN_WINDOWS.md) |
 | macOS + Android | 포터블 버전 | [RUN_MAC.md](https://github.com/yujleee/spamcall-scripts/blob/main/docs/RUN_MAC.md) |
-| macOS + iOS | 포터블 또는 일반 버전 + **WDA 사전 세팅 필요** | [RUN_MAC.md](https://github.com/yujleee/spamcall-scripts/blob/main/docs/RUN_MAC.md) · [iOS 사전 준비](#-ios-사전-준비-mac-전용) |
+| macOS + iOS | 포터블 또는 일반 버전 + **Xcode 준비 + iOS 설정 입력** | [RUN_MAC.md](https://github.com/yujleee/spamcall-scripts/blob/main/docs/RUN_MAC.md) · [iOS 사전 준비](#-ios-사전-준비-mac-전용) |
 | Node.js / Appium / ADB가 이미 설치됨 | 일반 버전 | [일반 버전 설치 방법](#-일반-버전-개발-환경이-이미-있는-경우) |
 
 > ⚠️ **Windows / macOS** 환경에서 실행 가능하며, **iOS 스크립트는 Mac에서만** 실행할 수 있습니다.
@@ -102,14 +102,23 @@ Android / iOS 단말에서 스팸 전화번호 및 차단 단어를 자동으로
 
 ## 🍎 iOS 사전 준비 (Mac 전용)
 
-iOS 스크립트는 Mac에서만 실행 가능하며, 포터블 버전을 사용하더라도 **아래 항목이 미리 세팅되어 있어야 합니다.**
+iOS 스크립트는 Mac에서만 실행할 수 있습니다. WDA(WebDriverAgent)는 프로그램이 자동으로 실행하므로, 아래 **최초 1회 준비**와 **iOS 설정 입력**만 하면 됩니다.
 
-- Xcode 설치 및 WDA(WebDriverAgent) 빌드
-- Apple Developer 계정 및 서명 설정 (개인 애플 계정으로도 7일 사용 후 재설정 가능)
-- 단말에 WDA 설치 및 신뢰 설정 완료
-- Xcode에서 Product > Test 실행 시, 단말에 **Automation Running** 문구가 떠 있으면 프로그램 실행 가능
+**최초 1회 준비**
 
-> ℹ️ 포터블 버전의 자동 설치(Node.js / Appium / ADB)는 **Android 환경 구성**에 해당하며, WDA 세팅은 포함되지 않습니다.
+- Xcode 설치 후 Apple ID 로그인 (Xcode > Settings > Accounts)
+- iPhone 개발자 모드 켜기, USB 연결 후 "이 컴퓨터를 신뢰" 선택
+
+**프로그램에서 설정**
+
+- iOS 선택 → **⚙️ iOS 설정**에서 WDA 실행 방식을 고르고 입력 → 저장
+  - **자동 빌드**: Team ID, 서명 ID, WDA 번들 ID 입력
+  - **설치된 WDA 사용**: 이미 단말에 설치된 WDA를 빌드 없이 실행 (번들 ID만 입력, iOS 17+)
+- 입력 방법과 **사전 점검** 기능은 [RUN_MAC.md](https://github.com/yujleee/spamcall-scripts/blob/main/docs/RUN_MAC.md#-ios-실행)를 참고하세요.
+
+> ℹ️ iOS 설정을 입력하지 않으면 기존 방식(Xcode에서 Product > Test로 WDA를 미리 실행)으로 동작합니다.
+>
+> ℹ️ 포터블 버전의 Node.js / Appium / ADB 자동 설치는 Android 환경 기준이며, Mac에서는 앱 시작 시 XCUITest 드라이버 설치도 함께 시도합니다.
 
 ---
 

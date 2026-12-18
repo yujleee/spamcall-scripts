@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import platform
 import signal
@@ -151,6 +152,26 @@ def run_script_as_module(script_path, log_callback=None):
         builtins.print = original_print
 
 
+def _report_failure(log_callback, captured, platform_name, log_start):
+    """스크립트가 실패로 끝났을 때 원인 요약과 Appium 서버 로그를 로그 창에 보여준다."""
+    from src.runner.diagnostics import (
+        build_failure_report,
+        is_failure_log,
+        looks_like_session_error,
+    )
+
+    if not is_failure_log(captured):
+        return
+    recent = captured[-250:]
+    appium_log = None
+    if looks_like_session_error('\n'.join(recent)):
+        # Appium 세션 생성 단계의 실패는 원인이 서버 로그에만 남는 경우가 많다.
+        from src.device.adb import read_appium_log_since
+        appium_log = read_appium_log_since(log_start)
+    for line in build_failure_report(recent, appium_log, platform_name):
+        log_callback(line)
+
+
 def execute_script(
     script_filename,
     device_name,
@@ -168,7 +189,23 @@ def execute_script(
 
     script_should_stop = False
 
+    # 실패했을 때 원인을 요약하기 위해 스크립트가 출력한 로그를 (최근 일부만) 함께 보관한다.
+    user_log_callback = log_callback
+    captured = []
+
+    def log_callback(message):  # noqa: F811 - 아래 코드 전체가 이 수집용 래퍼를 쓰도록 의도적으로 덮어쓴다
+        captured.append(str(message))
+        if len(captured) > 600:
+            del captured[:200]
+        if user_log_callback:
+            user_log_callback(message)
+
+    if not user_log_callback:
+        log_callback = None  # noqa: F811
+    log_start = None
+
     def run_in_thread():
+        nonlocal log_start
         global running_process, script_should_stop
 
         try:
@@ -181,6 +218,21 @@ def execute_script(
             os.environ['START_NUM'] = str(start_num)
             os.environ['END_NUM'] = str(end_num)
             os.environ['WORD_COUNT'] = str(word_count)
+
+            # iOS: WDA 자동 실행 설정을 스크립트에 전달한다.
+            # 스크립트는 (EXE 환경에서) 별도 시스템 Python으로 실행되어 src 모듈을 import할 수 없으므로
+            # 기존 APPIUM_* 값들과 같은 방식으로 환경변수(JSON)로 넘긴다.
+            os.environ.pop('IOS_WDA_CAPS', None)
+            if platform_name == 'ios':
+                from src.device.ios_config import build_wda_capabilities, load_ios_config
+                wda_caps = build_wda_capabilities(load_ios_config())
+                if wda_caps:
+                    os.environ['IOS_WDA_CAPS'] = json.dumps(wda_caps)
+                    if log_callback:
+                        log_callback("🍎 WDA 자동 실행 설정을 사용합니다. (첫 실행은 WDA 빌드로 수 분 걸릴 수 있습니다)")
+                elif log_callback:
+                    log_callback("ℹ️ WDA 자동 실행 설정이 없어 기존 방식으로 진행합니다. "
+                                 "(Xcode에서 WDA를 미리 실행해 두어야 합니다 / 'iOS 설정'에서 자동화 가능)")
 
             if log_callback:
                 log_callback(f"🚀 스크립트 시작: {script_filename}")
@@ -201,6 +253,10 @@ def execute_script(
                             "Appium 실행 상태와 진행 로그를 확인해주세요."
                         )
                 return
+
+            # 이후 실패 시 '이번 실행 중에 추가된' Appium 로그만 보여주기 위해 현재 위치를 기록한다.
+            from src.device.adb import appium_log_position
+            log_start = appium_log_position()
 
             if getattr(sys, 'frozen', False):
                 if log_callback:
@@ -250,12 +306,12 @@ def execute_script(
                             if remaining and log_callback:
                                 for line in remaining.strip().split('\n'):
                                     if line.strip():
-                                        log_callback(line.strip())
+                                        log_callback(line.rstrip())
                             break
                         try:
                             output = running_process.stdout.readline()
                             if output and log_callback:
-                                log_callback(output.strip())
+                                log_callback(output.rstrip())
                         except Exception as e:
                             if log_callback:
                                 log_callback(f"로그 읽기 오류: {e}")
@@ -342,12 +398,12 @@ def execute_script(
                         if remaining and log_callback:
                             for line in remaining.strip().split('\n'):
                                 if line.strip():
-                                    log_callback(line.strip())
+                                    log_callback(line.rstrip())
                         break
                     try:
                         output = running_process.stdout.readline()
                         if output and log_callback:
-                            log_callback(output.strip())
+                            log_callback(output.rstrip())
                     except Exception as e:
                         if log_callback:
                             log_callback(f"로그 읽기 오류: {e}")
@@ -366,8 +422,14 @@ def execute_script(
             if log_callback:
                 log_callback(f"❌ 스크립트 실행 오류: {e}")
         finally:
+            was_stopped = script_should_stop
             running_process = None
             script_should_stop = False
+            if log_callback and not was_stopped:
+                try:
+                    _report_failure(log_callback, captured, platform_name, log_start)
+                except Exception as report_error:  # 리포트 실패가 종료 처리를 막으면 안 된다
+                    log_callback(f"⚠️ 실패 원인 분석 중 오류: {report_error}")
             if finish_callback:
                 finish_callback()
 

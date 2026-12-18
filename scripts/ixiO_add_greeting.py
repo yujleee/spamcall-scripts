@@ -1,3 +1,4 @@
+import json
 import re
 import time
 import sys
@@ -57,6 +58,10 @@ def add_greeting():
             "noReset": True,
             "fullReset": False,
         }
+        # GUI의 'iOS 설정'에 입력된 WDA 자동 실행 정보(없으면 기존 방식)
+        wda_caps = os.environ.get('IOS_WDA_CAPS')
+        if wda_caps:
+            caps.update(json.loads(wda_caps))
         options = XCUITestOptions().load_capabilities(caps)
     else:
         caps = {

@@ -2,6 +2,7 @@ import atexit
 import json
 import subprocess
 import os
+import re
 import signal
 import shutil
 import sys
@@ -297,7 +298,7 @@ def _uiautomator2_install_spec(command, env):
     raise RuntimeError(f'Appium {version_text}에서는 UiAutomator2 드라이버 자동 설치를 지원하지 않습니다.')
 
 
-def _uiautomator2_is_installed(command, env):
+def _driver_is_installed(command, env, driver_name):
     result = subprocess.run(
         _appium_cli_prefix(command) + ['driver', 'list', '--installed', '--json'],
         capture_output=True,
@@ -312,24 +313,75 @@ def _uiautomator2_is_installed(command, env):
         raise RuntimeError((result.stderr or result.stdout).strip() or 'Appium driver list 실패')
     try:
         drivers = json.loads(result.stdout)
-        return 'uiautomator2' in json.dumps(drivers).lower()
+        return driver_name in json.dumps(drivers).lower()
     except json.JSONDecodeError:
-        return 'uiautomator2' in output
+        return driver_name in output
 
 
-def _install_uiautomator2_driver(command, env, log_callback):
+def _uiautomator2_is_installed(command, env):
+    return _driver_is_installed(command, env, 'uiautomator2')
+
+
+def _xcuitest_is_installed(command, env):
+    return _driver_is_installed(command, env, 'xcuitest')
+
+
+def _xcuitest_install_spec(command, env):
+    """실행 중인 Appium 버전과 peer dependency가 맞는 xcuitest 드라이버 버전을 고른다.
+
+    (npm registry의 peerDependencies 기준)
+      appium 2.0~2.3   → xcuitest 5.12.2   (peer ^2.0.0)
+      appium 2.4~2.5.3 → xcuitest 5.16.1   (peer ^2.4.1)
+      appium 2.5.4+    → xcuitest 9.10.5   (peer ^2.5.4)
+      appium 3.x       → xcuitest 12.22.8  (peer ^3.0.0-rc.2)
+      appium 4.x+      → 최신
+    """
+    result = subprocess.run(
+        _appium_cli_prefix(command) + ['--version'],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        env=env,
+        timeout=25,
+    )
+    version_text = (result.stdout or result.stderr).strip()
+    try:
+        parts = version_text.split('-')[0].split('.')
+        major = int(parts[0])
+        minor = int(parts[1]) if len(parts) > 1 else 0
+        patch = int(parts[2]) if len(parts) > 2 else 0
+    except (ValueError, IndexError):
+        raise RuntimeError(f'Appium 버전을 확인하지 못했습니다: {version_text}')
+
+    if major == 2:
+        if minor < 4:
+            return 'xcuitest@5.12.2'
+        if (minor, patch) < (5, 4):
+            return 'xcuitest@5.16.1'
+        return 'xcuitest@9.10.5'
+    if major == 3:
+        return 'xcuitest@12.22.8'
+    if major >= 4:
+        return 'xcuitest'
+    raise RuntimeError(f'Appium {version_text}에서는 XCUITest 드라이버 자동 설치를 지원하지 않습니다.')
+
+
+def _install_driver(command, env, log_callback, driver_name, label, spec_func, is_installed_func):
+    """Appium 드라이버를 설치한다. (UiAutomator2 / XCUITest 공용)"""
     global _appium_setup_process
 
-    if _uiautomator2_is_installed(command, env):
+    if is_installed_func(command, env):
         if log_callback:
-            log_callback('✅ UiAutomator2 드라이버가 이미 설치되어 있습니다.')
+            log_callback(f'✅ {label} 드라이버가 이미 설치되어 있습니다.')
         return True
     if _appium_start_cancelled.is_set():
         return False
 
-    spec = _uiautomator2_install_spec(command, env)
+    spec = spec_func(command, env)
     if log_callback:
-        log_callback(f'📦 Android 자동화 드라이버 설치 중 ({spec}). 첫 설치에는 인터넷 연결이 필요합니다...')
+        platform_text = 'iOS' if driver_name == 'xcuitest' else 'Android'
+        log_callback(f'📦 {platform_text} 자동화 드라이버 설치 중 ({spec}). 첫 설치에는 인터넷 연결이 필요합니다...')
 
     appium_home = env.get('APPIUM_HOME') or str(Path.home() / '.appium')
     log_path = Path(appium_home) / 'appium-server.log'
@@ -373,7 +425,7 @@ def _install_uiautomator2_driver(command, env, log_callback):
                     process.pid if sys.platform != 'win32' else None,
                 )
                 if log_callback:
-                    log_callback('❌ UiAutomator2 드라이버 설치 시간이 초과되었습니다.')
+                    log_callback(f'❌ {label} 드라이버 설치 시간이 초과되었습니다.')
                 return False
             time.sleep(0.2)
     finally:
@@ -384,12 +436,38 @@ def _install_uiautomator2_driver(command, env, log_callback):
     if process.returncode != 0:
         details = _read_appium_log_tail()
         if log_callback:
-            log_callback('❌ UiAutomator2 드라이버 설치 실패.' + (f' 로그: {details}' if details else ''))
+            log_callback(f'❌ {label} 드라이버 설치 실패.' + (f' 로그: {details}' if details else ''))
         return False
 
     if log_callback:
-        log_callback('✅ UiAutomator2 드라이버 설치 완료.')
-    return _uiautomator2_is_installed(command, env)
+        log_callback(f'✅ {label} 드라이버 설치 완료.')
+    return is_installed_func(command, env)
+
+
+def _install_uiautomator2_driver(command, env, log_callback):
+    return _install_driver(
+        command, env, log_callback,
+        'uiautomator2', 'UiAutomator2', _uiautomator2_install_spec, _uiautomator2_is_installed,
+    )
+
+
+def _install_xcuitest_driver(command, env, log_callback):
+    return _install_driver(
+        command, env, log_callback,
+        'xcuitest', 'XCUITest', _xcuitest_install_spec, _xcuitest_is_installed,
+    )
+
+
+def is_xcuitest_installed():
+    """XCUITest 드라이버 설치 여부. 확인할 수 없으면 None."""
+    try:
+        env = _get_env_with_full_path()
+        command = _resolve_appium_command(env)
+        if not command:
+            return None
+        return _xcuitest_is_installed(command, env)
+    except Exception:
+        return None
 
 
 def _resolve_appium_command(env):
@@ -673,6 +751,16 @@ def _prepare_and_start_appium(command, env, log_callback):
             if not _install_uiautomator2_driver(command, env, log_callback):
                 raise RuntimeError('UiAutomator2 드라이버를 설치하지 못했습니다. 인터넷 연결과 Appium 로그를 확인해주세요.')
 
+        if sys.platform == 'darwin' and not _appium_start_cancelled.is_set():
+            # iOS 실행에 필요한 드라이버. 실패해도 Android 실행에는 영향이 없으므로 경고만 남긴다.
+            try:
+                if not _install_xcuitest_driver(command, env, log_callback) and log_callback:
+                    log_callback('⚠️ XCUITest 드라이버를 설치하지 못했습니다. iOS 실행이 필요하면 '
+                                 "터미널에서 'appium driver install xcuitest' 를 실행해주세요.")
+            except Exception as exc:
+                if log_callback:
+                    log_callback(f'⚠️ XCUITest 드라이버 확인 중 오류: {exc}')
+
         if _appium_start_cancelled.is_set():
             return
 
@@ -763,6 +851,111 @@ def _read_appium_log_tail():
         return ' | '.join(lines[-8:])[-1200:]
     except OSError:
         return ''
+
+
+_ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
+_APPIUM_LOG_READ_LIMIT = 300_000  # 로그가 아무리 커도 마지막 약 300KB만 읽는다
+
+
+def get_appium_log_path():
+    """이 앱이 시작한 Appium 서버의 로그 파일 경로 (없으면 None)"""
+    return str(_appium_log_path) if _appium_log_path else None
+
+
+def appium_log_position():
+    """Appium 로그 파일의 현재 끝 위치(바이트).
+
+    스크립트 실행 직전에 기록해 두면, 실패했을 때 '이번 실행 중에 추가된 로그'만 골라 보여줄 수 있다.
+    (로그 파일은 계속 이어 쓰기라 이전 실행의 로그가 섞여 있다)
+    """
+    if not _appium_log_path:
+        return None
+    try:
+        return Path(_appium_log_path).stat().st_size
+    except OSError:
+        return 0
+
+
+def read_appium_log_since(position, max_lines=30, max_line_chars=300, max_total_chars=4000):
+    """position 이후 Appium 로그에 추가된 내용을 사람이 읽기 좋게 정리해 돌려준다.
+
+    반환: {'status': 'ok' | 'no_log_file' | 'no_new_output' | 'unreadable',
+           'lines': [...], 'omitted': 생략된 앞쪽 줄 수, 'path': 로그 파일 경로}
+    - ANSI 색상 코드 제거, 빈 줄 제거, 너무 긴 줄(JSON 덩어리 등)은 잘라낸다.
+    - Windows(CRLF)와 macOS/Linux(LF) 줄바꿈을 모두 처리한다.
+    """
+    result = {'status': 'ok', 'lines': [], 'omitted': 0, 'path': get_appium_log_path()}
+    if not _appium_log_path or position is None:
+        result['status'] = 'no_log_file'
+        return result
+    try:
+        path = Path(_appium_log_path)
+        size = path.stat().st_size
+        start = position if 0 <= position <= size else 0  # 파일이 비워졌거나 교체된 경우 처음부터
+        start = max(start, size - _APPIUM_LOG_READ_LIMIT)
+        if size - start <= 0:
+            result['status'] = 'no_new_output'
+            return result
+        with open(path, 'rb') as f:
+            f.seek(start)
+            raw = f.read(size - start)
+    except OSError:
+        result['status'] = 'unreadable'
+        return result
+
+    text = raw.decode('utf-8', errors='replace')
+    lines = []
+    for line in text.splitlines():
+        line = _ANSI_RE.sub('', line).rstrip()
+        if not line.strip():
+            continue
+        if len(line) > max_line_chars:
+            line = line[:max_line_chars] + ' …'
+        lines.append(line)
+
+    if not lines:
+        result['status'] = 'no_new_output'
+        return result
+
+    kept = lines[-max_lines:]
+    while len(kept) > 1 and sum(len(l) + 1 for l in kept) > max_total_chars:
+        kept.pop(0)
+    result['omitted'] = len(lines) - len(kept)
+    result['lines'] = kept
+    return result
+
+
+def _driver_version(command, env, driver_name):
+    """설치된 Appium 드라이버의 버전 문자열 (알 수 없으면 None)"""
+    result = subprocess.run(
+        _appium_cli_prefix(command) + ['driver', 'list', '--installed', '--json'],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        env=env,
+        timeout=30,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        info = json.loads(result.stdout).get(driver_name)
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    version = info.get('version') if isinstance(info, dict) else None
+    return str(version) if version else None
+
+
+def get_xcuitest_version():
+    """설치된 XCUITest 드라이버 버전 문자열 (확인 불가/미설치 시 None)"""
+    try:
+        env = _get_env_with_full_path()
+        command = _resolve_appium_command(env)
+        if not command:
+            return None
+        return _driver_version(command, env, 'xcuitest')
+    except Exception:
+        return None
 
 
 def stop_appium_server():
